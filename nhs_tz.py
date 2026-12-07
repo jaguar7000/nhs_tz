@@ -318,3 +318,130 @@ else:
                             l_val = lab_ord.strip() if lab_ord.strip() else "None"
                             r_val = rx.strip() if rx.strip() else "None"
                             cur.execute("UPDATE nhs_tickets SET diagnosis = %s, lab_ordered = %s, prescription = %s WHERE ticket_no = %s", (diag.strip(), l_val, r_val, t_row[0]))
+
+
+    # --- 4. LABORATORY ---
+    elif chaguo_menu.startswith("4. Laboratory"):
+        st.header("🔬 Laboratory Test Results")
+        t_no = st.text_input("Enter Ticket Number").strip()
+        if t_no:
+            cur.execute("SELECT k.*, p.full_name FROM nhs_tickets k JOIN nhs_patients p ON k.nida = p.nida WHERE k.ticket_no = %s AND k.tenant_code = %s", (t_no, tenant))
+            tk = cur.fetchone()
+            if not tk:
+                st.error("Ticket not found in this hospital!")
+            else:
+                st.info(f"Patient: **{tk[16]}** | Ordered Tests: **{tk[7]}**")
+                res = st.text_area("Laboratory Results")
+                fee_txt = st.text_input("Laboratory Fee (TZS)", placeholder="10,000")
+                if st.button("💾 Save Lab Results", type="primary"):
+                    l_fee = soma_kiasi(fee_txt) if fee_txt.strip() else 10000.0
+                    cur.execute("UPDATE nhs_tickets SET lab_result = %s, lab_fee = %s WHERE ticket_no = %s", (res.strip(), l_fee, t_no))
+                    conn.commit()
+                    st.success("Lab results and charges saved!")
+
+    # --- 5. PHARMACY ---
+    elif chaguo_menu.startswith("5. Pharmacy"):
+        st.header("💊 Pharmacy Dispensing")
+        t_no = st.text_input("Enter Ticket Number").strip()
+        if t_no:
+            cur.execute("SELECT k.*, p.full_name FROM nhs_tickets k JOIN nhs_patients p ON k.nida = p.nida WHERE k.ticket_no = %s AND k.tenant_code = %s", (t_no, tenant))
+            tk = cur.fetchone()
+            if not tk:
+                st.error("Ticket not found in this hospital!")
+            else:
+                st.info(f"Patient: **{tk[16]}** | Prescription: **{tk[9]}**")
+                fee_txt = st.text_input("Medication Cost (TZS)", placeholder="12,000")
+                if st.button("✅ Dispense & Add to Bill", type="primary"):
+                    p_fee = soma_kiasi(fee_txt) if fee_txt.strip() else 12000.0
+                    cur.execute("UPDATE nhs_tickets SET pharm_fee = %s WHERE ticket_no = %s", (p_fee, t_no))
+                    conn.commit()
+                    st.success("Medication dispensed and charges added to Cashier bill!")
+
+    # --- 6. CASHIER: BILLING & RECEIPT ---
+    elif chaguo_menu.startswith("6. Cashier"):
+        st.header("💵 Cashier Billing & Official Receipt")
+        t_no = st.text_input("Enter Ticket Number").strip()
+        if t_no:
+            cur.execute("SELECT * FROM nhs_tickets WHERE ticket_no = %s AND tenant_code = %s", (t_no, tenant))
+            tk = cur.fetchone()
+            if not tk:
+                st.error("Ticket not found!")
+            else:
+                cur.execute("SELECT * FROM nhs_patients WHERE nida = %s", (tk[4],))
+                pt = cur.fetchone()
+                total = float(tk[10]) + float(tk[11]) + float(tk[12])
+                st.write(f"**Patient:** {pt[1]} | **NIDA:** {pt[0]} | **Status:** {'✅ PAID' if tk[13] else '⏳ UNPAID'}")
+                st.write(f"Consultation: `{float(tk[10]):,.0f}` | Lab: `{float(tk[11]):,.0f}` | Pharmacy: `{float(tk[12]):,.0f}`")
+                st.subheader(f"TOTAL DUE: Tsh {total:,.0f}/=")
+
+                t_dict = {"ticket_no": tk[0], "visit_date": tk[3], "cons_fee": tk[10], "lab_fee": tk[11], "pharm_fee": tk[12], "pay_method": tk[14], "receipt_no": tk[15]}
+                p_dict = {"nida": pt[0], "full_name": pt[1]}
+
+                if tk[13]:
+                    st.download_button("📄 Download Official Receipt (PDF)", data=pdf_risiti_hospitali(hosp_name, t_dict, p_dict), file_name=f"{tk[15]}.pdf", mime="application/pdf")
+                else:
+                    mode = st.selectbox("Payment Method", ["CASH", "M-PESA / MOBILE MONEY", "NHIF INSURANCE"])
+                    if st.button("✅ Confirm Payment & Generate Receipt", type="primary"):
+                        rcpt = f"RCPT-{random.randint(100000, 999999)}"
+                        cur.execute("UPDATE nhs_tickets SET paid = TRUE, pay_method = %s, receipt_no = %s WHERE ticket_no = %s", (mode, rcpt, t_no))
+                        conn.commit()
+                        t_dict["pay_method"], t_dict["receipt_no"] = mode, rcpt
+                        st.success(f"Payment Confirmed! Receipt: {rcpt}")
+                        st.download_button("📄 Download Official Receipt (PDF)", data=pdf_risiti_hospitali(hosp_name, t_dict, p_dict), file_name=f"{rcpt}.pdf", mime="application/pdf")
+
+    # --- 7. EDIT PATIENT ---
+    elif chaguo_menu.startswith("7. Edit"):
+        st.header("✏️ Edit Patient Demographics")
+        nida_e = st.text_input("Patient NIDA").strip()
+        if nida_e:
+            cur.execute("SELECT * FROM nhs_patients WHERE nida = %s", (nida_e,))
+            pt = cur.fetchone()
+            if not pt: st.error("Patient not found!")
+            else:
+                nn = st.text_input("Full Name", value=pt[1])
+                np = st.text_input("Phone", value=pt[2])
+                nd = st.text_input("DOB", value=pt[3] or "")
+                if st.button("Update Patient"):
+                    cur.execute("UPDATE nhs_patients SET full_name=%s, phone=%s, dob=%s WHERE nida=%s", (nn, np, nd, nida_e))
+                    conn.commit()
+                    st.success("Patient updated!")
+
+    # --- 8. HOSPITAL STAFF MANAGEMENT ---
+    elif chaguo_menu.startswith("8. Hospital"):
+        st.header(f"👥 Staff Management — {hosp_name}")
+        df_s = soma_jedwali(cur, "SELECT username AS Username, full_name AS Name, license_no AS License, role AS Role, phone AS Phone FROM nhs_staff WHERE tenant_code = %s", (tenant,))
+        st.dataframe(df_s, use_container_width=True, hide_index=True)
+        st.subheader("➕ Add Hospital Staff")
+        s_name = st.text_input("Staff Full Name")
+        s_lic = st.text_input("License / Staff ID")
+        s_role = st.selectbox("Role", ["DOCTOR", "RECEPTION_CASHIER", "LAB", "PHARMACY", "ADMIN"])
+        s_user = st.text_input("Username")
+        s_pass = st.text_input("Password (min 6)", type="password")
+        s_phone = st.text_input("Phone")
+        if st.button("Create Staff Account", type="primary"):
+            if len(s_pass) >= 6 and s_user.strip() and s_name.strip():
+                try:
+                    cur.execute("INSERT INTO nhs_staff (tenant_code, username, password_hash, full_name, license_no, role, phone) VALUES (%s,%s,%s,%s,%s,%s,%s)", (tenant, s_user.strip(), hash_pass(s_pass), s_name.strip(), s_lic.strip(), s_role, s_phone.strip()))
+                    conn.commit()
+                    st.success("Staff account created!")
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"Error: {e}")
+
+    # --- 9. CHANGE PASSWORD ---
+    elif chaguo_menu.startswith("9. Change"):
+        st.header("🔑 Change My Password")
+        old_p = st.text_input("Current Password", type="password")
+        new_p = st.text_input("New Password (min 6)", type="password")
+        if st.button("Update Password", type="primary"):
+            cur.execute("SELECT password_hash FROM nhs_staff WHERE id = %s", (me["id"],))
+            if cur.fetchone()[0] != hash_pass(old_p):
+                st.error("Wrong current password!")
+            elif len(new_p) < 6:
+                st.error("New password too short!")
+            else:
+                cur.execute("UPDATE nhs_staff SET password_hash = %s WHERE id = %s", (hash_pass(new_p), me["id"]))
+                conn.commit()
+                st.success("Password updated!")
+
+    conn.close()
